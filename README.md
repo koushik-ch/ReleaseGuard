@@ -205,7 +205,7 @@ Jenkinsfile               guarded CI/CD flow
 ### 1. Install and verify
 
 ```bash
-git clone <your-github-url>/ReleaseGuard.git
+git clone https://github.com/koushik-ch/ReleaseGuard.git
 cd ReleaseGuard
 cp .env.example .env
 corepack enable
