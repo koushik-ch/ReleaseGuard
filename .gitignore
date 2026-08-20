@@ -27,6 +27,3 @@ artifacts/
 test-results/
 packages/persistence/src/generated/
 apps/releaseguard-api/src/generated/
-
-# Retired standalone visual prototype; it is intentionally not part of ReleaseGuard.
-apps/releaseguard-portfolio/
