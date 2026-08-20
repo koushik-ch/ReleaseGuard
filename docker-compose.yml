@@ -1,0 +1,240 @@
+name: releaseguard
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE}
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - '${POSTGRES_PORT}:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: ${REDIS_IMAGE}
+    ports:
+      - '${REDIS_PORT}:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  clickhouse:
+    image: ${CLICKHOUSE_IMAGE}
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+    ports:
+      - '${CLICKHOUSE_HTTP_PORT}:8123'
+      - '${CLICKHOUSE_NATIVE_PORT}:9000'
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      # ClickHouse returns the exact body `Ok.\n` from its /ping endpoint.
+      test: ['CMD-SHELL', "wget -qO- http://localhost:8123/ping | grep -qx 'Ok\\.'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  otel-collector:
+    image: ${OTEL_COLLECTOR_IMAGE}
+    command: ['--config=/etc/otelcol-contrib/config.yaml']
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    ports:
+      - '${OTEL_GRPC_PORT}:4317'
+      - '${OTEL_HTTP_PORT}:4318'
+      - '${OTEL_HEALTH_PORT}:13133'
+    volumes:
+      - ./infrastructure/otel/collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Schema migration is intentionally an explicit CI/local command
+  # (`pnpm verify:migrations`), never an API-container startup side effect.
+  releaseguard-api:
+    image: ${RELEASEGUARD_API_IMAGE}
+    pull_policy: never
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      PORT: 3000
+      RELEASEGUARD_JENKINS_TOKEN: ${RELEASEGUARD_JENKINS_TOKEN}
+      RELEASE_LEASE_TTL_SECONDS: ${RELEASE_LEASE_TTL_SECONDS}
+      REDIS_URL: redis://redis:6379
+    ports:
+      - '${RELEASEGUARD_API_PORT:-3000}:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/health').then(result => process.exit(result.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  releaseguard-worker:
+    image: ${WORKER_IMAGE}
+    pull_policy: never
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB}
+      CLICKHOUSE_ERROR_STATUS: ${CLICKHOUSE_ERROR_STATUS}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_SERVER_SPAN_KIND: ${CLICKHOUSE_SERVER_SPAN_KIND}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      REDIS_URL: redis://redis:6379
+      RELEASEGUARD_ANALYSIS_CLAIM_TTL_SECONDS: ${RELEASEGUARD_ANALYSIS_CLAIM_TTL_SECONDS}
+      RELEASEGUARD_AI_PROVIDER: ${RELEASEGUARD_AI_PROVIDER:-disabled}
+      RELEASEGUARD_AI_MODEL: ${RELEASEGUARD_AI_MODEL:-}
+      RELEASEGUARD_INVESTIGATION_MAX_RESULT_BYTES: ${RELEASEGUARD_INVESTIGATION_MAX_RESULT_BYTES:-16000}
+      RELEASEGUARD_INVESTIGATION_MAX_TOOL_CALLS: ${RELEASEGUARD_INVESTIGATION_MAX_TOOL_CALLS:-5}
+      RELEASEGUARD_WORKER_CONCURRENCY: ${RELEASEGUARD_WORKER_CONCURRENCY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped
+
+  inventory:
+    image: ${INVENTORY_IMAGE}
+    environment:
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT}
+      INVENTORY_DELAY_MS: ${INVENTORY_DELAY_MS}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      PORT: 8082
+      SERVICE_VERSION: ${BASELINE_VERSION}
+      TELEMETRY_ENABLED: ${TELEMETRY_ENABLED}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8082/inventory/health').then(result => process.exit(result.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  checkout-stable:
+    image: ${CHECKOUT_IMAGE}:${BASELINE_VERSION}
+    pull_policy: never
+    environment:
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT}
+      INVENTORY_URL: http://inventory:8082
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      PORT: 8081
+      ROUTING_INTERNAL_TOKEN: ${ROUTING_INTERNAL_TOKEN}
+      TELEMETRY_ENABLED: ${TELEMETRY_ENABLED}
+    depends_on:
+      inventory:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8081/health').then(result => process.exit(result.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  checkout-canary:
+    image: ${CHECKOUT_IMAGE}:${CANDIDATE_VERSION}
+    pull_policy: never
+    environment:
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT}
+      INVENTORY_URL: http://inventory:8082
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      PORT: 8081
+      ROUTING_INTERNAL_TOKEN: ${ROUTING_INTERNAL_TOKEN}
+      TELEMETRY_ENABLED: ${TELEMETRY_ENABLED}
+    depends_on:
+      inventory:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8081/health').then(result => process.exit(result.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  gateway:
+    image: ${GATEWAY_IMAGE}
+    pull_policy: never
+    environment:
+      CANDIDATE_VERSION: ${CANDIDATE_VERSION}
+      CHECKOUT_CANARY_URL: http://checkout-canary:8081
+      CHECKOUT_STABLE_URL: http://checkout-stable:8081
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT}
+      GATEWAY_ADMIN_TOKEN: ${GATEWAY_ADMIN_TOKEN}
+      GATEWAY_INITIAL_GENERATION: 0
+      GATEWAY_SERVICE_VERSION: ${GATEWAY_SERVICE_VERSION}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      PORT: 8080
+      ROUTING_INTERNAL_TOKEN: ${ROUTING_INTERNAL_TOKEN}
+      TELEMETRY_ENABLED: ${TELEMETRY_ENABLED}
+    ports:
+      - '${GATEWAY_PORT:-8080}:8080'
+    depends_on:
+      checkout-stable:
+        condition: service_healthy
+      checkout-canary:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8080/health').then(result => process.exit(result.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:
+  clickhouse-data:

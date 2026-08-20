@@ -1,0 +1,24 @@
+{
+  "name": "@releaseguard/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@clickhouse/client": "1.23.1",
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "@nestjs/bullmq": "11.0.5",
+    "@nestjs/common": "11.1.11",
+    "@nestjs/core": "11.1.11",
+    "@releaseguard/domain": "workspace:*",
+    "@releaseguard/persistence": "workspace:*",
+    "bullmq": "6.1.2",
+    "ioredis": "6.0.0",
+    "openai": "7.5.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

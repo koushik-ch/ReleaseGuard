@@ -1,0 +1,2 @@
+export const INVENTORY_CONFIG = Symbol('INVENTORY_CONFIG');
+export const INVENTORY_SERVICE = Symbol('INVENTORY_SERVICE');

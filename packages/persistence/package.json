@@ -1,0 +1,26 @@
+{
+  "name": "@releaseguard/persistence",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "dependencies": {
+    "@prisma/adapter-pg": "7.9.1",
+    "@prisma/client": "7.9.1",
+    "dotenv": "17.4.2",
+    "pg": "8.23.0"
+  },
+  "devDependencies": {
+    "@types/pg": "8.21.0",
+    "prisma": "7.9.1"
+  },
+  "scripts": {
+    "build": "pnpm prisma:generate && tsc -p tsconfig.json",
+    "prisma:generate": "prisma generate --config prisma.config.ts",
+    "prisma:migrate:deploy": "prisma migrate deploy --config prisma.config.ts",
+    "prisma:migrate:status": "prisma migrate status --config prisma.config.ts",
+    "prisma:validate": "prisma validate --config prisma.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

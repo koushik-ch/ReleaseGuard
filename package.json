@@ -1,0 +1,42 @@
+{
+  "name": "releaseguard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Production-inspired intelligent canary deployment platform.",
+  "type": "module",
+  "packageManager": "pnpm@11.12.0",
+  "engines": {
+    "node": ">=24.0.0 <27",
+    "pnpm": ">=11.12.0 <12"
+  },
+  "scripts": {
+    "build": "pnpm -r --if-present run build",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "test": "vitest run --passWithNoTests --exclude '**/dist/**'",
+    "typecheck": "pnpm build && pnpm -r --if-present run typecheck",
+    "demo:images:build": "bash scripts/build-demo-images.sh",
+    "demo:scenario:finalize": "node scripts/run-release-scenario.mjs --phase finalize",
+    "demo:scenario:prepare": "node scripts/run-release-scenario.mjs --phase prepare",
+    "demo:traffic": "node scripts/generate-demo-traffic.mjs",
+    "runbooks:ingest": "pnpm --filter @releaseguard/domain build && pnpm --filter @releaseguard/persistence build && node scripts/ingest-runbooks.mjs",
+    "runbooks:evaluate": "pnpm --filter @releaseguard/worker build && node scripts/evaluate-runbooks.mjs",
+    "test:services:local": "node scripts/verify-local-demo.mjs",
+    "test:telemetry:local": "node scripts/verify-local-telemetry.mjs",
+    "verify:migrations": "bash scripts/verify-prisma-migrations.sh",
+    "verify:telemetry": "bash scripts/verify-telemetry-storage.sh",
+    "verify:services": "bash scripts/verify-demo-services.sh",
+    "verify:workspace": "node scripts/check-workspace.mjs",
+    "verify:infra": "bash scripts/verify-infrastructure.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.2",
+    "@types/node": "24.10.1",
+    "eslint": "9.39.2",
+    "prettier": "3.7.4",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.50.0",
+    "vitest": "4.0.17"
+  }
+}

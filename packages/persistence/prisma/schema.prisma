@@ -1,0 +1,357 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ReleaseStatus {
+  CREATED
+  CANARY_DEPLOYING
+  WARMING_UP
+  COLLECTING
+  ANALYSIS_QUEUED
+  ANALYZING
+  REPORT_READY
+  AWAITING_APPROVAL
+  PROMOTING
+  PROMOTED
+  ROLLING_BACK
+  ROLLED_BACK
+  FAILED
+}
+
+enum ReleaseScenario {
+  GOOD
+  WARNING
+  BAD
+}
+
+enum AnalysisRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum AnalysisFailureKind {
+  RETRYABLE
+  NON_RETRYABLE
+}
+
+enum Verdict {
+  PROMOTE
+  HOLD
+  ROLLBACK
+  INSUFFICIENT_DATA
+}
+
+enum PolicyViolationSeverity {
+  CRITICAL
+  WARNING
+  INFO
+}
+
+enum DeploymentAction {
+  CANARY_STARTED
+  PROMOTION_CONFIRMED
+  ROLLBACK_CONFIRMED
+}
+
+enum EvidenceType {
+  METRIC
+  POLICY
+  DECISION
+  METADATA
+  OPERATION
+  SLOW_OPERATION
+  ERROR_SIGNATURE
+}
+
+enum InvestigationStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  UNAVAILABLE
+  FAILED_VALIDATION
+}
+
+enum InvestigationToolStatus {
+  SUCCEEDED
+  DENIED
+  FAILED
+}
+
+model Release {
+  id                    String              @id @default(uuid()) @db.Uuid
+  service               String
+  baselineVersion       String              @map("baseline_version")
+  candidateVersion      String              @map("candidate_version")
+  baselineImageDigest   String              @map("baseline_image_digest")
+  candidateImageDigest  String              @map("candidate_image_digest")
+  commitSha             String              @map("commit_sha")
+  deploymentGeneration  Int                 @map("deployment_generation")
+  canaryPercentage      Int                 @map("canary_percentage")
+  analysisWindowSeconds Int                 @map("analysis_window_seconds")
+  policyVersion         String              @map("policy_version")
+  policySnapshot        Json                @map("policy_snapshot")
+  changeSummary         String              @map("change_summary") @db.Text
+  scenario              ReleaseScenario?
+  jenkinsBuildNumber    String              @map("jenkins_build_number")
+  jenkinsBuildUrl       String              @map("jenkins_build_url") @db.Text
+  requestFingerprint    String              @map("request_fingerprint")
+  status                ReleaseStatus       @default(CREATED)
+  observationStartedAt  DateTime?           @map("observation_started_at")
+  observationEndedAt    DateTime?           @map("observation_ended_at")
+  createdAt             DateTime            @default(now()) @map("created_at")
+  updatedAt             DateTime            @updatedAt @map("updated_at")
+  completedAt           DateTime?           @map("completed_at")
+  lease                 ReleaseLease?
+  idempotencyRecords    IdempotencyRecord[]
+  analysisRuns          AnalysisRun[]
+  deploymentEvents      DeploymentEvent[]
+
+  @@unique([service, candidateVersion, jenkinsBuildNumber], map: "releases_service_candidate_build_key")
+  @@index([status, createdAt], map: "releases_status_created_at_idx")
+  @@map("releases")
+}
+
+model DeploymentEvent {
+  id                  String           @id @default(uuid()) @db.Uuid
+  releaseId           String           @map("release_id") @db.Uuid
+  action              DeploymentAction
+  expectedGeneration  Int              @map("expected_generation")
+  confirmedGeneration Int              @map("confirmed_generation")
+  candidateVersion    String           @map("candidate_version")
+  stablePercentage    Int              @map("stable_percentage")
+  canaryPercentage    Int              @map("canary_percentage")
+  createdAt           DateTime         @default(now()) @map("created_at")
+  release             Release          @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+
+  @@unique([releaseId, action, confirmedGeneration], map: "deployment_events_release_action_generation_key")
+  @@index([releaseId, createdAt], map: "deployment_events_release_created_at_idx")
+  @@map("deployment_events")
+}
+
+model ReleaseLease {
+  service    String   @id
+  releaseId  String   @unique @map("release_id") @db.Uuid
+  token      String   @unique @db.Uuid
+  expiresAt  DateTime @map("expires_at")
+  acquiredAt DateTime @default(now()) @map("acquired_at")
+  renewedAt  DateTime @updatedAt @map("renewed_at")
+  release    Release  @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt], map: "release_leases_expires_at_idx")
+  @@map("release_leases")
+}
+
+model IdempotencyRecord {
+  id                 String   @id @default(uuid()) @db.Uuid
+  operation          String
+  idempotencyKey     String   @map("idempotency_key")
+  requestFingerprint String   @map("request_fingerprint")
+  releaseId          String   @map("release_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at")
+  release            Release  @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+
+  @@unique([operation, idempotencyKey], map: "idempotency_records_operation_key")
+  @@index([releaseId], map: "idempotency_records_release_id_idx")
+  @@map("idempotency_records")
+}
+
+model AnalysisRun {
+  id                String           @id @default(uuid()) @db.Uuid
+  releaseId         String           @map("release_id") @db.Uuid
+  queueJobId        String           @unique @map("queue_job_id")
+  attempt           Int
+  processingAttempt Int              @default(0) @map("processing_attempt")
+  status            AnalysisRunStatus @default(QUEUED)
+  windowStart       DateTime         @map("window_start")
+  windowEnd         DateTime         @map("window_end")
+  telemetryWatermark DateTime?       @map("telemetry_watermark")
+  claimedAt         DateTime?        @map("claimed_at")
+  claimExpiresAt    DateTime?        @map("claim_expires_at")
+  startedAt         DateTime?        @map("started_at")
+  completedAt       DateTime?        @map("completed_at")
+  failureKind       AnalysisFailureKind? @map("failure_kind")
+  failureCode       String?          @map("failure_code")
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+  release           Release          @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+  metricSnapshots   MetricSnapshot[]
+  policyViolations  PolicyViolation[]
+  decision          ReleaseDecision?
+  evidence          Evidence[]
+  investigation     InvestigationReport?
+
+  @@unique([releaseId, attempt], map: "analysis_runs_release_attempt_key")
+  @@index([status, claimExpiresAt], map: "analysis_runs_status_claim_expiry_idx")
+  @@map("analysis_runs")
+}
+
+model MetricSnapshot {
+  id               String      @id @default(uuid()) @db.Uuid
+  analysisRunId    String      @map("analysis_run_id") @db.Uuid
+  version          String
+  requestCount     Int         @map("request_count")
+  serverErrorCount Int         @map("server_error_count")
+  errorRate        Float       @map("error_rate")
+  p50LatencyMs     Float       @map("p50_latency_ms")
+  p95LatencyMs     Float       @map("p95_latency_ms")
+  p99LatencyMs     Float       @map("p99_latency_ms")
+  createdAt        DateTime    @default(now()) @map("created_at")
+  analysisRun      AnalysisRun @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+
+  @@unique([analysisRunId, version], map: "metric_snapshots_run_version_key")
+  @@map("metric_snapshots")
+}
+
+model PolicyViolation {
+  id            String                  @id @default(uuid()) @db.Uuid
+  analysisRunId String                  @map("analysis_run_id") @db.Uuid
+  code          String
+  severity      PolicyViolationSeverity
+  message       String                  @db.Text
+  observedValue Float?                  @map("observed_value")
+  threshold     Float?
+  unit          String
+  createdAt     DateTime                @default(now()) @map("created_at")
+  analysisRun   AnalysisRun             @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+
+  @@unique([analysisRunId, code], map: "policy_violations_run_code_key")
+  @@map("policy_violations")
+}
+
+model ReleaseDecision {
+  id            String      @id @default(uuid()) @db.Uuid
+  analysisRunId String      @unique @map("analysis_run_id") @db.Uuid
+  verdict       Verdict
+  riskScore     Float       @map("risk_score")
+  policyVersion String      @map("policy_version")
+  reasons       Json
+  createdAt     DateTime    @default(now()) @map("created_at")
+  analysisRun   AnalysisRun @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+
+  @@map("release_decisions")
+}
+
+model Evidence {
+  id            String       @id @default(uuid()) @db.Uuid
+  analysisRunId String       @map("analysis_run_id") @db.Uuid
+  fingerprint   String
+  type          EvidenceType
+  title         String
+  payload       Json
+  createdAt     DateTime     @default(now()) @map("created_at")
+  analysisRun   AnalysisRun  @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+
+  @@unique([analysisRunId, fingerprint], map: "evidence_run_fingerprint_key")
+  @@index([analysisRunId, createdAt], map: "evidence_run_created_at_idx")
+  @@map("evidence")
+}
+
+model InvestigationReport {
+  id            String              @id @default(uuid()) @db.Uuid
+  analysisRunId String              @unique @map("analysis_run_id") @db.Uuid
+  status        InvestigationStatus @default(QUEUED)
+  provider      String
+  model         String?
+  promptVersion String               @map("prompt_version")
+  summary       String?              @db.Text
+  probableCause String?              @map("probable_cause") @db.Text
+  confidence    String?
+  recommendedAction String?          @map("recommended_action") @db.Text
+  failureCode   String?              @map("failure_code")
+  startedAt     DateTime?            @map("started_at")
+  completedAt   DateTime?            @map("completed_at")
+  createdAt     DateTime             @default(now()) @map("created_at")
+  updatedAt     DateTime             @updatedAt @map("updated_at")
+  analysisRun   AnalysisRun          @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+  claims        InvestigationClaim[]
+  toolCalls     InvestigationToolCall[]
+  runbookCitations RunbookCitation[]
+
+  @@index([status, createdAt], map: "investigation_reports_status_created_at_idx")
+  @@map("investigation_reports")
+}
+
+model InvestigationClaim {
+  id                    String              @id @default(uuid()) @db.Uuid
+  investigationReportId String              @map("investigation_report_id") @db.Uuid
+  text                  String              @db.Text
+  confidence            String
+  evidenceIds           Json                @map("evidence_ids")
+  createdAt             DateTime            @default(now()) @map("created_at")
+  investigationReport   InvestigationReport @relation(fields: [investigationReportId], references: [id], onDelete: Cascade)
+
+  @@index([investigationReportId, createdAt], map: "investigation_claims_report_created_at_idx")
+  @@map("investigation_claims")
+}
+
+model InvestigationToolCall {
+  id                    String                   @id @default(uuid()) @db.Uuid
+  investigationReportId String                   @map("investigation_report_id") @db.Uuid
+  toolName              String                   @map("tool_name")
+  status                InvestigationToolStatus
+  durationMs            Int                      @map("duration_ms")
+  resultBytes           Int                      @map("result_bytes")
+  evidenceIds           Json                     @map("evidence_ids")
+  failureCode           String?                  @map("failure_code")
+  createdAt             DateTime                 @default(now()) @map("created_at")
+  investigationReport   InvestigationReport      @relation(fields: [investigationReportId], references: [id], onDelete: Cascade)
+
+  @@index([investigationReportId, createdAt], map: "investigation_tool_calls_report_created_at_idx")
+  @@map("investigation_tool_calls")
+}
+
+// Curated repository content only. A source change creates a new immutable
+// document version so previous investigation citations remain reproducible.
+model KnowledgeDocument {
+  id           String           @id @default(uuid()) @db.Uuid
+  sourceId     String           @map("source_id")
+  contentHash  String           @map("content_hash")
+  title        String
+  service      String
+  tags         Json
+  owner        String
+  lastReviewed DateTime         @map("last_reviewed") @db.Date
+  createdAt    DateTime         @default(now()) @map("created_at")
+  chunks       KnowledgeChunk[]
+
+  @@unique([sourceId, contentHash], map: "knowledge_documents_source_hash_key")
+  @@index([service, createdAt], map: "knowledge_documents_service_created_at_idx")
+  @@map("knowledge_documents")
+}
+
+model KnowledgeChunk {
+  id           String            @id @default(uuid()) @db.Uuid
+  documentId   String            @map("document_id") @db.Uuid
+  ordinal      Int
+  contentHash  String            @map("content_hash")
+  heading      String
+  content      String            @db.Text
+  createdAt    DateTime          @default(now()) @map("created_at")
+  document     KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  citations    RunbookCitation[]
+
+  @@unique([documentId, ordinal], map: "knowledge_chunks_document_ordinal_key")
+  @@index([documentId, createdAt], map: "knowledge_chunks_document_created_at_idx")
+  @@map("knowledge_chunks")
+}
+
+model RunbookCitation {
+  id                    String              @id @default(uuid()) @db.Uuid
+  investigationReportId String              @map("investigation_report_id") @db.Uuid
+  knowledgeChunkId      String              @map("knowledge_chunk_id") @db.Uuid
+  createdAt             DateTime            @default(now()) @map("created_at")
+  investigationReport   InvestigationReport @relation(fields: [investigationReportId], references: [id], onDelete: Cascade)
+  knowledgeChunk        KnowledgeChunk      @relation(fields: [knowledgeChunkId], references: [id], onDelete: Restrict)
+
+  @@unique([investigationReportId, knowledgeChunkId], map: "runbook_citations_report_chunk_key")
+  @@index([knowledgeChunkId, createdAt], map: "runbook_citations_chunk_created_at_idx")
+  @@map("runbook_citations")
+}

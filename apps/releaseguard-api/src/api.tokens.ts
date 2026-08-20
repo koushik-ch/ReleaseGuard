@@ -1,0 +1,7 @@
+export const API_CONFIG = Symbol('API_CONFIG');
+export const PRISMA_DATABASE = Symbol('PRISMA_DATABASE');
+export const RELEASE_REPOSITORY = Symbol('RELEASE_REPOSITORY');
+export const RELEASE_SERVICE = Symbol('RELEASE_SERVICE');
+export const ANALYSIS_REQUEST_STORE = Symbol('ANALYSIS_REQUEST_STORE');
+export const ANALYSIS_QUEUE = Symbol('ANALYSIS_QUEUE');
+export const ANALYSIS_SERVICE = Symbol('ANALYSIS_SERVICE');

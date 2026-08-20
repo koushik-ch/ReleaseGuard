@@ -1,0 +1,9 @@
+.git
+.env
+.env.local
+.pnpm-store
+artifacts
+coverage
+dist
+node_modules
+test-results

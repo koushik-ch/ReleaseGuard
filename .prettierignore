@@ -1,0 +1,6 @@
+node_modules/
+dist/
+coverage/
+pnpm-lock.yaml
+packages/persistence/src/generated/
+apps/releaseguard-api/src/generated/

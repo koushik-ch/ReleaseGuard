@@ -1,0 +1,2 @@
+export const CHECKOUT_CONFIG = Symbol('CHECKOUT_CONFIG');
+export const CHECKOUT_SERVICE = Symbol('CHECKOUT_SERVICE');

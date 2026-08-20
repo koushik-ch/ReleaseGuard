@@ -1,0 +1,31 @@
+packages:
+  - apps/*
+  - '!apps/releaseguard-portfolio'
+  - packages/*
+
+allowBuilds:
+  '@nestjs/core': false
+  # Prisma's signed CLI engine package runs an install hook to place the
+  # platform-specific query and migration engines used by `prisma generate`
+  # and `prisma migrate`. The hook is intentionally allow-listed rather than
+  # enabling arbitrary dependency scripts.
+  '@prisma/engines': true
+  esbuild: true
+  # BullMQ's MessagePack extractor is an optional native performance helper.
+  # Its JavaScript fallback is sufficient for the control-plane worker, so the
+  # node-gyp installation script remains disabled and reproducible.
+  msgpackr-extract: false
+  # Prisma's preinstall hook validates the supported runtime before its CLI is
+  # invoked. It has no application-level side effects.
+  prisma: true
+  # Its postinstall only emits a dependency-version advisory; no runtime output
+  # is required by the OTLP protobuf exporter.
+  protobufjs: false
+
+minimumReleaseAgeExclude:
+  - bullmq@6.1.2
+
+saveExact: true
+sharedWorkspaceLockfile: true
+strictPeerDependencies: true
+verifyDepsBeforeRun: error
